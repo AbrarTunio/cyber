@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TLS Handshake — What is Actually Sent?</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#F5F7FA;
+  --surface:#FFFFFF;
+  --card:#F0F4F8;
+  --border:#D0D9E4;
+  --client:#0070CC;
+  --server:#C05200;
+  --green:#166534;
+  --green-bg:#DCFCE7;
+  --green-border:#86EFAC;
+  --yellow:#854D0E;
+  --yellow-bg:#FEF9C3;
+  --purple:#5B21B6;
+  --purple-bg:#EDE9FE;
+  --red:#991B1B;
+  --red-bg:#FEE2E2;
+  --text:#1E293B;
+  --text-mid:#374151;
+  --dim:#6B7280;
+  --white:#FFFFFF;
+}
+body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-height:100vh;overflow-x:hidden}
+
+/* ── HEADER ── */
+.header{text-align:center;padding:2rem 1rem 0.75rem;border-bottom:2px solid var(--border);background:#fff}
+.header .tag{font-family:'JetBrains Mono',monospace;font-size:0.75rem;color:var(--client);letter-spacing:.18em;text-transform:uppercase;margin-bottom:.5rem;font-weight:600}
+.header h1{font-size:clamp(1.6rem,3.5vw,2.3rem);font-weight:800;color:#0F172A;letter-spacing:-.03em;line-height:1.2}
+.header h1 em{font-style:normal;color:var(--client)}
+.header .sub{font-size:.9rem;color:var(--dim);margin-top:.4rem;font-family:'JetBrains Mono',monospace}
+
+/* ── MYTH BANNER ── */
+.myth{max-width:860px;margin:1.2rem auto;padding:0 1rem}
+.myth-box{background:#FFF5F5;border:2px solid #FCA5A5;border-radius:10px;padding:.9rem 1.1rem;display:flex;gap:.85rem;align-items:flex-start}
+.myth-icon{font-size:1.4rem;flex-shrink:0;margin-top:1px}
+.myth-title{font-size:.8rem;font-weight:800;color:var(--red);text-transform:uppercase;letter-spacing:.1em;margin-bottom:4px}
+.myth-text{font-size:.9rem;color:#7F1D1D;line-height:1.6;font-weight:500}
+.myth-text strong{color:#991B1B}
+.myth-text code{background:#FEE2E2;color:#991B1B;padding:2px 6px;border-radius:4px;font-family:'JetBrains Mono',monospace;font-size:.82rem;font-weight:600}
+
+/* ── STAGE ── */
+.stage{max-width:940px;margin:0 auto;padding:0 1rem}
+
+/* ── NODES / SCENE ── */
+.scene{background:#fff;border:2px solid var(--border);border-radius:14px;padding:1.3rem 1.5rem 1.1rem;box-shadow:0 2px 8px rgba(0,0,0,.07)}
+.nodes-row{display:flex;align-items:center;gap:0}
+.node-box{display:flex;flex-direction:column;align-items:center;gap:.4rem;flex:0 0 96px}
+.node-icon{width:64px;height:64px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:1.8rem;transition:box-shadow .35s,transform .2s}
+.node-client .node-icon{background:#EFF6FF;border:2px solid #93C5FD}
+.node-server .node-icon{background:#FFF7ED;border:2px solid #FDB86F}
+.node-name{font-family:'JetBrains Mono',monospace;font-size:.72rem;text-transform:uppercase;letter-spacing:.1em;font-weight:700}
+.node-client .node-name{color:#1D4ED8}
+.node-server .node-name{color:#C05200}
+.node-sub{font-size:.68rem;color:var(--dim);text-align:center;line-height:1.5;font-weight:500}
+
+.node-icon.glow-c{box-shadow:0 0 0 5px rgba(29,78,216,.18),0 0 16px rgba(29,78,216,.25)!important;transform:scale(1.07);background:#DBEAFE}
+.node-icon.glow-s{box-shadow:0 0 0 5px rgba(192,82,0,.18),0 0 16px rgba(192,82,0,.25)!important;transform:scale(1.07);background:#FFEDD5}
+
+/* ── WIRE ── */
+.wire-track{flex:1;position:relative;height:64px;display:flex;align-items:center}
+.wire-line{position:absolute;left:0;right:0;height:3px;background:#CBD5E1;border-radius:3px;transition:background .8s,box-shadow .8s}
+.wire-line.enc{background:linear-gradient(90deg,#16A34A,#22C55E);box-shadow:0 0 8px rgba(22,163,74,.3)}
+.wire-status{position:absolute;top:-20px;left:50%;transform:translateX(-50%);font-family:'JetBrains Mono',monospace;font-size:.65rem;color:var(--dim);white-space:nowrap;transition:color .5s;font-weight:600;background:var(--bg);padding:0 6px}
+.wire-status.enc{color:#166534}
+
+/* ── PACKET ── */
+.packet{position:absolute;top:50%;transform:translateY(-50%);opacity:0;display:flex;align-items:center;gap:6px;padding:5px 12px;border-radius:7px;font-family:'JetBrains Mono',monospace;font-size:.7rem;white-space:nowrap;pointer-events:none;z-index:10;border:2px solid;transition:none;font-weight:700}
+.pkt-c{border-color:#1D4ED8;color:#1D4ED8;background:#EFF6FF;box-shadow:0 2px 8px rgba(29,78,216,.15)}
+.pkt-s{border-color:#C05200;color:#C05200;background:#FFF7ED;box-shadow:0 2px 8px rgba(192,82,0,.15)}
+.pkt-enc{border-color:#15803D;color:#15803D;background:#F0FDF4;box-shadow:0 2px 8px rgba(21,128,61,.15)}
+.pkt-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+
+@keyframes goRight{0%{left:0;opacity:0}6%{opacity:1}94%{opacity:1}100%{left:calc(100% - 140px);opacity:0}}
+@keyframes goLeft{0%{left:calc(100% - 140px);opacity:0}6%{opacity:1}94%{opacity:1}100%{left:0;opacity:0}}
+.go-right{animation:goRight 1.0s ease-in-out forwards}
+.go-left{animation:goLeft 1.0s ease-in-out forwards}
+
+/* ── PROGRESS ── */
+.progress-row{display:flex;justify-content:center;gap:6px;margin:.9rem 0 .6rem}
+.pdot{height:6px;width:28px;background:#E2E8F0;border-radius:3px;transition:background .4s,box-shadow .3s}
+.pdot.done{background:#22C55E}
+.pdot.active{background:#2563EB;box-shadow:0 0 8px rgba(37,99,235,.4)}
+
+/* ── DUAL-PANE ── */
+.dual-pane{display:grid;grid-template-columns:1fr 1fr;gap:.85rem;margin-top:.7rem}
+@media(max-width:640px){.dual-pane{grid-template-columns:1fr}}
+
+.pane{background:#fff;border:2px solid var(--border);border-radius:12px;padding:1rem 1.1rem;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+.pane-label{font-family:'JetBrains Mono',monospace;font-size:.7rem;text-transform:uppercase;letter-spacing:.12em;margin-bottom:.6rem;padding-bottom:.5rem;border-bottom:2px solid var(--border);font-weight:700}
+.pane-label.lbl-wire{color:#854D0E;background:var(--yellow-bg);margin:-.1rem -1.1rem .6rem;padding:.4rem 1.1rem .4rem;border-bottom:2px solid #FCD34D}
+.pane-label.lbl-why{color:#5B21B6;background:var(--purple-bg);margin:-.1rem -1.1rem .6rem;padding:.4rem 1.1rem .4rem;border-bottom:2px solid #C4B5FD}
+
+/* ── HEX DUMP ── */
+.hex-dump{font-family:'JetBrains Mono',monospace;font-size:.75rem;line-height:2.0;white-space:pre-wrap;word-break:break-all}
+.hx-offset{color:#9CA3AF}
+.hx-type{color:#92400E;font-weight:700}
+.hx-ver{color:#1E40AF;font-weight:600}
+.hx-len{color:#374151;font-weight:500}
+.hx-rnd{color:#166534;font-weight:600}
+.hx-cipher{color:#5B21B6;font-weight:600}
+.hx-data{color:#374151}
+.hx-enc{color:#15803D;font-weight:700}
+.hx-cert{color:#C05200;font-weight:600}
+
+.hex-legend{display:flex;flex-wrap:wrap;gap:.4rem .9rem;margin-top:.75rem;padding-top:.6rem;border-top:1px solid var(--border)}
+.leg-item{display:flex;align-items:center;gap:.3rem;font-family:'JetBrains Mono',monospace;font-size:.68rem;font-weight:600;color:var(--text-mid)}
+.leg-dot{width:10px;height:10px;border-radius:3px;flex-shrink:0}
+
+/* ── WHY PANE ── */
+.why-title{font-size:.95rem;font-weight:800;color:#0F172A;margin-bottom:.5rem;line-height:1.3}
+.why-body{font-size:.85rem;color:#1E293B;line-height:1.7;font-weight:400}
+.why-body strong{color:#0F172A;font-weight:700}
+.why-body code{font-family:'JetBrains Mono',monospace;font-size:.78rem;background:#FEF3C7;padding:2px 6px;border-radius:4px;color:#92400E;font-weight:600;border:1px solid #FCD34D}
+.badge{font-family:'JetBrains Mono',monospace;font-size:.65rem;padding:3px 9px;border-radius:5px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:.6rem;display:inline-block;font-weight:700}
+.badge-c{background:#DBEAFE;color:#1D4ED8;border:2px solid #93C5FD}
+.badge-s{background:#FFEDD5;color:#C05200;border:2px solid #FDB86F}
+.badge-both{background:#DCFCE7;color:#166534;border:2px solid #86EFAC}
+.badge-local{background:#EDE9FE;color:#5B21B6;border:2px solid #C4B5FD}
+
+/* ── STEP HEADING ── */
+.step-head{display:flex;align-items:center;gap:.6rem;margin:.6rem 0 .4rem}
+.step-num-tag{font-family:'JetBrains Mono',monospace;font-size:.68rem;color:var(--dim);letter-spacing:.1em;font-weight:600;background:#F1F5F9;padding:2px 8px;border-radius:4px;border:1px solid var(--border)}
+.step-title{font-size:1.1rem;font-weight:800;color:#0F172A}
+
+/* ── HTTP NOTE ── */
+.http-note{background:#EFF6FF;border:2px solid #BFDBFE;border-radius:10px;padding:.8rem 1rem;display:flex;gap:.7rem;align-items:flex-start;margin-top:.7rem;font-size:.85rem;color:#1E3A5F;line-height:1.6;font-weight:500}
+.http-note strong{color:#1D4ED8;font-weight:700}
+
+/* ── CONTROLS ── */
+.controls{display:flex;align-items:center;justify-content:center;gap:.75rem;margin:1.1rem 0 1.6rem;flex-wrap:wrap}
+.btn{font-family:'JetBrains Mono',monospace;font-size:.8rem;border:2px solid;border-radius:9px;padding:.55rem 1.3rem;cursor:pointer;background:transparent;transition:all .2s;letter-spacing:.04em;font-weight:700}
+.btn-next{border-color:#2563EB;color:#fff;background:#2563EB}
+.btn-next:hover:not(:disabled){background:#1D4ED8;border-color:#1D4ED8}
+.btn-next:disabled{border-color:#CBD5E1;color:#94A3B8;background:#F1F5F9;cursor:not-allowed}
+.btn-reset{border-color:#94A3B8;color:#374151;background:#fff}
+.btn-reset:hover{border-color:#EF4444;color:#DC2626;background:#FEF2F2}
+.btn-auto{border-color:#7C3AED;color:#7C3AED;background:#fff}
+.btn-auto:hover{background:#EDE9FE}
+.btn-auto.on{border-color:#DC2626;color:#DC2626;background:#FEF2F2}
+.ctr-label{font-family:'JetBrains Mono',monospace;font-size:.75rem;color:var(--dim);font-weight:600;background:#F1F5F9;padding:4px 10px;border-radius:6px;border:1px solid var(--border)}
+
+/* ── HTTP REVEAL ── */
+.http-reveal{margin-top:.7rem;background:#F0FDF4;border:2px solid #86EFAC;border-radius:10px;padding:.85rem 1.1rem;font-family:'JetBrains Mono',monospace;font-size:.78rem;line-height:1.9;color:#166534;opacity:0;transition:opacity .7s;font-weight:500}
+.http-reveal.show{opacity:1}
+.http-reveal .hl{color:#1D4ED8;font-weight:700}
+.http-reveal .hr{color:#C05200;font-weight:700}
+
+/* ── FOOTNOTE ── */
+.footnote{text-align:center;font-size:.75rem;color:var(--dim);padding:.75rem 1rem 2rem;font-family:'JetBrains Mono',monospace;border-top:1px solid var(--border);margin-top:.5rem;font-weight:500}
+
+/* field rows for why-pane */
+.kv{margin-top:.5rem;background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:.5rem .75rem}
+.kv-row{display:flex;gap:.5rem;align-items:baseline;margin-bottom:.25rem;flex-wrap:wrap}
+.kv-k{font-family:'JetBrains Mono',monospace;font-size:.65rem;color:#64748B;text-transform:uppercase;letter-spacing:.08em;flex-shrink:0;min-width:95px;font-weight:600}
+.kv-v{font-family:'JetBrains Mono',monospace;font-size:.75rem;color:#0F172A;font-weight:600}
+.kv-note{font-size:.75rem;color:var(--text-mid)}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="tag">// Beginner-Friendly Deep Dive</div>
+  <h1>TLS Handshake — <em>What is Actually Sent?</em></h1>
+  <div class="sub">Real binary frames · No HTTP yet · Step by step</div>
+</div>
+
+<!-- MYTH BUSTER -->
+<div class="myth">
+  <div class="myth-box">
+    <div class="myth-icon">🚫</div>
+    <div>
+      <div class="myth-title">Common Beginner Misconception</div>
+      <div class="myth-text">
+        When your browser connects to <code>https://example.com</code>, it does <strong>NOT</strong> send your <code>GET /</code> HTTP request first.
+        The TLS handshake happens <strong>before any HTTP</strong> — it's pure binary TCP bytes, no text, no "hello", no HTML.
+        Only after the encrypted tunnel is built does the first HTTP request travel through it.
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="stage">
+
+  <!-- SCENE -->
+  <div class="scene">
+    <div class="nodes-row">
+      <!-- client -->
+      <div class="node-box node-client">
+        <div class="node-icon" id="iconC">🖥️</div>
+        <div class="node-name">Client</div>
+        <div class="node-sub">Browser / App<br>Port: ephemeral</div>
+      </div>
+
+      <!-- wire -->
+      <div class="wire-track">
+        <div class="wire-line" id="wire"></div>
+        <div class="wire-status" id="wireStatus">TCP connection only — no encryption yet</div>
+        <div class="packet" id="pkt"><span class="pkt-dot"></span><span id="pktTxt"></span></div>
+      </div>
+
+      <!-- server -->
+      <div class="node-box node-server">
+        <div class="node-icon" id="iconS">🗄️</div>
+        <div class="node-name">Server</div>
+        <div class="node-sub">example.com<br>Port: 443</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PROGRESS -->
+  <div class="progress-row" id="progressRow"></div>
+
+  <!-- STEP CONTENT -->
+  <div id="stepContent">
+    <div style="text-align:center;padding:1.5rem .5rem;color:var(--dim);font-family:'JetBrains Mono',monospace;font-size:.78rem">
+      ← Press <span style="color:var(--client)">Next Step</span> to begin the handshake
+    </div>
+  </div>
+
+  <!-- CONTROLS -->
+  <div class="controls">
+    <button class="btn btn-reset" onclick="doReset()">↺ Reset</button>
+    <button class="btn btn-next" id="btnNext" onclick="doNext()">Next Step →</button>
+    <button class="btn btn-auto" id="btnAuto" onclick="doAuto()">▶ Auto</button>
+    <span class="ctr-label" id="ctrLabel">0 / 7</span>
+  </div>
+
+</div>
+<div class="footnote">Hex bytes shown are representative examples — real values change per connection &nbsp;|&nbsp; TLS 1.3 collapses steps 4–6 into one round-trip</div>
+
+<script>
+/* ─── STEP DATA ────────────────────────────────────────────────── */
+const STEPS = [
+  {
+    title: 'TCP Three-Way Handshake',
+    badge: 'client ↔ server', badgeCls: 'badge-both',
+    dir: 'both',
+    pktLabel: 'SYN / SYN-ACK / ACK',
+    pktCls: 'pkt-c',
+    wireEnc: false,
+    wireText: 'TCP connection only — no encryption yet',
+    hexTitle: 'What travels on the wire',
+    hex: [
+      {cls:'hx-offset', t:'[→] '},{cls:'hx-type',t:'02 04 05 b4  '},{cls:'hx-data',t:'SYN    (Client → Server)'},
+      {t:'\n'},
+      {cls:'hx-offset', t:'[←] '},{cls:'hx-type',t:'12 04 05 b4  '},{cls:'hx-data',t:'SYN-ACK (Server → Client)'},
+      {t:'\n'},
+      {cls:'hx-offset', t:'[→] '},{cls:'hx-type',t:'10 00 00 00  '},{cls:'hx-data',t:'ACK    (Client → Server)'},
+    ],
+    legend:[
+      {cls:'hx-type',col:'#FACC15',label:'TCP flags'},
+      {cls:'hx-data',col:'#94A3B8',label:'Control bytes'},
+    ],
+    why: `<div class="badge badge-both">TCP · Layer 4</div>
+    <div class="why-title">Before TLS, TCP must connect first</div>
+    <div class="why-body">
+      This is a <strong>TCP handshake</strong>, not TLS. Three small packets establish a reliable connection on <code>Port 443</code>.<br><br>
+      <strong>No user data is sent here.</strong> These packets just say:<br>
+      → Client: "Can I connect?"<br>
+      ← Server: "Yes, ready"<br>
+      → Client: "Got it, starting"<br><br>
+      Only now can TLS begin on top of this connection.
+    </div>
+    <div class="kv">
+      <div class="kv-row"><span class="kv-k">Protocol</span><span class="kv-v">TCP (Layer 4)</span></div>
+      <div class="kv-row"><span class="kv-k">Port</span><span class="kv-v">443 (HTTPS reserved)</span></div>
+      <div class="kv-row"><span class="kv-k">Encrypted?</span><span class="kv-v" style="color:var(--red)">No — plain TCP</span></div>
+      <div class="kv-row"><span class="kv-k">HTTP sent?</span><span class="kv-v" style="color:var(--red)">No</span></div>
+    </div>`
+  },
+  {
+    title: 'Client Hello',
+    badge: 'client → server', badgeCls: 'badge-c',
+    dir: 'right',
+    pktLabel: '→ CLIENT HELLO',
+    pktCls: 'pkt-c',
+    wireEnc: false,
+    wireText: 'Plaintext TLS record — readable by anyone',
+    hexTitle: 'Actual binary bytes sent (TLS Record)',
+    hex: [
+      {cls:'hx-offset',t:'0000  '},{cls:'hx-type',t:'16       '},{cls:'hx-data',t:'← Record Type: 22 = Handshake'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0001  '},{cls:'hx-ver',t:'03 03    '},{cls:'hx-data',t:'← TLS version: 3,3 = TLS 1.2 compat'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0003  '},{cls:'hx-len',t:'00 f4    '},{cls:'hx-data',t:'← Record length: 244 bytes'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0005  '},{cls:'hx-type',t:'01       '},{cls:'hx-data',t:'← Handshake type: 1 = ClientHello'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0006  '},{cls:'hx-len',t:'00 00 f0 '},{cls:'hx-data',t:'← Handshake length'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0009  '},{cls:'hx-ver',t:'03 03    '},{cls:'hx-data',t:'← Highest TLS version client supports'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'000b  '},{cls:'hx-rnd',t:'a3 f2 8c 01 9e 4b d7 f3'},{cls:'hx-data',t:' ← Client Random (32 bytes)'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-rnd',t:'b1 e5 2a 88 c4 0f 3d 11'},{cls:'hx-data',t:' ← (continues...)'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'002b  '},{cls:'hx-cipher',t:'13 01 13 02 13 03 '},{cls:'hx-data',t:'← Cipher suite list'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-data',t:'  AES_256_GCM · AES_128_GCM · CHACHA20'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'...   '},{cls:'hx-data',t:'extensions: SNI=example.com, ALPN=h2'},
+    ],
+    legend:[
+      {col:'#FACC15',label:'Record/msg type'},
+      {col:'#60A5FA',label:'TLS version'},
+      {col:'#94A3B8',label:'Length'},
+      {col:'#4ADE80',label:'Client random nonce'},
+      {col:'#C084FC',label:'Cipher suites'},
+    ],
+    why: `<div class="badge badge-c">Client → Server · Plaintext</div>
+    <div class="why-title">NOT an HTTP request — pure binary TLS</div>
+    <div class="why-body">
+      This packet has <strong>no "hello" text, no URL, no headers.</strong> It's binary bytes saying:<br><br>
+      • "I speak TLS up to version 1.3"<br>
+      • "Here are the encryption algorithms I support"<br>
+      • "Here's a <strong>random 32-byte nonce</strong> I generated" <em>(used later to prevent replay attacks)</em><br>
+      • "The domain I want is <code>example.com</code>" <em>(SNI extension)</em><br><br>
+      <strong>The server can read all of this</strong> — it's not encrypted yet. That's fine; it's just capabilities, not secrets.
+    </div>
+    <div class="kv">
+      <div class="kv-row"><span class="kv-k">Byte 0</span><span class="kv-v">0x16 = TLS Record</span></div>
+      <div class="kv-row"><span class="kv-k">Byte 5</span><span class="kv-v">0x01 = ClientHello</span></div>
+      <div class="kv-row"><span class="kv-k">Encrypted?</span><span class="kv-v" style="color:var(--red)">No — plaintext</span></div>
+      <div class="kv-row"><span class="kv-k">HTTP sent?</span><span class="kv-v" style="color:var(--red)">No</span></div>
+    </div>`
+  },
+  {
+    title: 'Server Hello + Certificate',
+    badge: 'server → client', badgeCls: 'badge-s',
+    dir: 'left',
+    pktLabel: '← SERVER HELLO',
+    pktCls: 'pkt-s',
+    wireEnc: false,
+    wireText: 'Plaintext TLS record — certificate is public anyway',
+    hexTitle: 'Actual binary bytes sent',
+    hex: [
+      {cls:'hx-offset',t:'0000  '},{cls:'hx-type',t:'16 '},{cls:'hx-ver',t:'03 03 '},{cls:'hx-len',t:'00 4d '},{cls:'hx-data',t:'← TLS Handshake Record'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0005  '},{cls:'hx-type',t:'02          '},{cls:'hx-data',t:'← Type: 2 = ServerHello'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0009  '},{cls:'hx-ver',t:'03 03       '},{cls:'hx-data',t:'← Agreed TLS version'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'000b  '},{cls:'hx-rnd',t:'b7 e1 3d 9f 22 aa 01 cc'},{cls:'hx-data',t:' ← Server Random (32 bytes)'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'002b  '},{cls:'hx-cipher',t:'13 02       '},{cls:'hx-data',t:'← Chosen cipher: TLS_AES_256_GCM_SHA384'},
+      {t:'\n\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-type',t:'0b          '},{cls:'hx-data',t:'← Type: 11 = Certificate'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-cert',t:'30 82 05 c4  '},{cls:'hx-data',t:'← ASN.1 DER cert length'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-cert',t:'30 82 04 ac  '},{cls:'hx-data',t:'← X.509 cert structure'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-cert',t:'... 1476 bytes total ...   '},{cls:'hx-data',t:'← Your public key + CN + CA signature'},
+    ],
+    legend:[
+      {col:'#FACC15',label:'Record/msg type'},
+      {col:'#60A5FA',label:'TLS version'},
+      {col:'#4ADE80',label:'Server random nonce'},
+      {col:'#C084FC',label:'Chosen cipher'},
+      {col:'#FB923C',label:'Certificate (ASN.1 DER)'},
+    ],
+    why: `<div class="badge badge-s">Server → Client · Plaintext</div>
+    <div class="why-title">Server picks the cipher & sends its identity</div>
+    <div class="why-body">
+      Two records are sent back-to-back:<br><br>
+      <strong>ServerHello:</strong> "I choose <code>AES-256-GCM</code>, here's my random nonce"<br><br>
+      <strong>Certificate:</strong> This is a binary blob (ASN.1 DER format) containing:<br>
+      • The server's <strong>public key</strong><br>
+      • The domain name (<code>CN=example.com</code>)<br>
+      • A <strong>digital signature by a CA</strong> (DigiCert, Let's Encrypt, etc.)<br><br>
+      <strong>This is NOT encrypted</strong> — it doesn't need to be. Certificates are public documents. The signature proves authenticity.
+    </div>
+    <div class="kv">
+      <div class="kv-row"><span class="kv-k">Msg type 02</span><span class="kv-v">ServerHello</span></div>
+      <div class="kv-row"><span class="kv-k">Msg type 0b</span><span class="kv-v">Certificate</span></div>
+      <div class="kv-row"><span class="kv-k">Cert format</span><span class="kv-v">X.509 / ASN.1 DER</span></div>
+      <div class="kv-row"><span class="kv-k">Encrypted?</span><span class="kv-v" style="color:var(--red)">No — cert is public</span></div>
+    </div>`
+  },
+  {
+    title: 'Client Verifies Certificate (Local)',
+    badge: 'client · local only', badgeCls: 'badge-local',
+    dir: null,
+    pktLabel: null,
+    wireEnc: false,
+    wireText: 'No packet sent — client does local crypto work',
+    hexTitle: 'Nothing sent on wire — local computation only',
+    hex: [
+      {cls:'hx-data',t:'Client performs local cryptographic checks:'},
+      {t:'\n\n'},
+      {cls:'hx-rnd',t:'[✓] '},{cls:'hx-data',t:'CN match: cert says example.com ← matches requested host'},
+      {t:'\n'},
+      {cls:'hx-rnd',t:'[✓] '},{cls:'hx-data',t:'Expiry:   not_before 2024-01-01 ≤ now ≤ not_after 2025-01-01'},
+      {t:'\n'},
+      {cls:'hx-rnd',t:'[✓] '},{cls:'hx-data',t:'CA sig:   verify(cert.signature, CA_public_key) == VALID'},
+      {t:'\n'},
+      {cls:'hx-rnd',t:'[✓] '},{cls:'hx-data',t:'Chain:    Leaf → Intermediate → Root CA (in trust store)'},
+      {t:'\n\n'},
+      {cls:'hx-cipher',t:'If ANY check fails → browser shows ⚠️ NET::ERR_CERT_AUTHORITY_INVALID'},
+      {t:'\n'},
+      {cls:'hx-cipher',t:'and the connection is ABORTED.'},
+    ],
+    legend:[
+      {col:'#4ADE80',label:'Check passed'},
+      {col:'#C084FC',label:'Error / abort'},
+    ],
+    why: `<div class="badge badge-local">No wire traffic · Local crypto</div>
+    <div class="why-title">Zero bytes sent — this is pure local work</div>
+    <div class="why-body">
+      The browser takes the certificate received in Step 3 and verifies it <strong>entirely offline</strong>, using:<br><br>
+      • The OS/browser <strong>built-in list of trusted root CA public keys</strong><br>
+      • System clock for expiry check<br>
+      • Hostname from the URL bar for CN match<br><br>
+      This is why you can get a certificate warning <strong>even without internet</strong> — it's local math, not a server query.<br><br>
+      <strong>OCSP/CRL</strong> may optionally check revocation status online, but that's a separate request to the CA.
+    </div>
+    <div class="kv">
+      <div class="kv-row"><span class="kv-k">Wire bytes</span><span class="kv-v" style="color:var(--purple)">0 — nothing sent</span></div>
+      <div class="kv-row"><span class="kv-k">Check 1</span><span class="kv-v">CN / SAN hostname match</span></div>
+      <div class="kv-row"><span class="kv-k">Check 2</span><span class="kv-v">Certificate not expired</span></div>
+      <div class="kv-row"><span class="kv-k">Check 3</span><span class="kv-v">CA chain & signature valid</span></div>
+    </div>`
+  },
+  {
+    title: 'Key Exchange — ECDHE',
+    badge: 'client → server', badgeCls: 'badge-c',
+    dir: 'right',
+    pktLabel: '→ KEY EXCHANGE',
+    pktCls: 'pkt-c',
+    wireEnc: false,
+    wireText: 'Public parameters sent — shared secret never crosses wire',
+    hexTitle: 'What is sent (public math params, NOT the secret)',
+    hex: [
+      {cls:'hx-offset',t:'0000  '},{cls:'hx-type',t:'16 '},{cls:'hx-ver',t:'03 03 '},{cls:'hx-len',t:'00 46 '},{cls:'hx-data',t:'← TLS Handshake Record'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0005  '},{cls:'hx-type',t:'10          '},{cls:'hx-data',t:'← Type: 16 = ClientKeyExchange'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0009  '},{cls:'hx-data',t:'04          ← EC point uncompressed format'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'000a  '},{cls:'hx-rnd',t:'8b 3f a2 01 e9 4c d7 b5'},{cls:'hx-data',t:' ← Client\'s EC public key X coord'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-rnd',t:'f1 2a 9e 4d c3 08 7f 6b'},{cls:'hx-data',t:' ← (continues 32 bytes)'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'002a  '},{cls:'hx-cipher',t:'a4 2d 8f 1c b0 e7 3a 90'},{cls:'hx-data',t:' ← Client\'s EC public key Y coord'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-cipher',t:'5c 1f e2 7b d4 06 8a 3e'},{cls:'hx-data',t:' ← (continues 32 bytes)'},
+      {t:'\n\n'},
+      {cls:'hx-data',t:'⚠ Client private key is NEVER sent — stays on device'},
+      {t:'\n'},
+      {cls:'hx-data',t:'Both sides compute: sharedSecret = ECDH(own_private, other_public)'},
+    ],
+    legend:[
+      {col:'#FACC15',label:'Message type'},
+      {col:'#4ADE80',label:'EC public key X'},
+      {col:'#C084FC',label:'EC public key Y'},
+      {col:'#94A3B8',label:'Notes'},
+    ],
+    why: `<div class="badge badge-c">Client → Server · Plaintext (but safe)</div>
+    <div class="why-title">The secret is never sent — only public math</div>
+    <div class="why-body">
+      ECDHE (Elliptic Curve Diffie-Hellman Ephemeral) is pure math magic:<br><br>
+      Client sends its <strong>EC public key</strong> (safe to share publicly).<br>
+      Server already sent its EC public key in Step 3.<br><br>
+      Now: <code>client_secret × server_public = server_secret × client_public</code><br>
+      Both sides independently arrive at the <strong>same shared secret</strong> — without ever transmitting it!<br><br>
+      Even if a hacker recorded all packets today, they <strong>cannot derive the secret</strong> without the private keys. This is <strong>Forward Secrecy</strong>.
+    </div>
+    <div class="kv">
+      <div class="kv-row"><span class="kv-k">Sent</span><span class="kv-v">EC public point (64 bytes)</span></div>
+      <div class="kv-row"><span class="kv-k">NOT sent</span><span class="kv-v" style="color:var(--green)">Private key (never leaves)</span></div>
+      <div class="kv-row"><span class="kv-k">Result</span><span class="kv-v">Both derive same 32-byte secret</span></div>
+      <div class="kv-row"><span class="kv-k">Encrypted?</span><span class="kv-v" style="color:var(--red)">Not yet — but it's safe</span></div>
+    </div>`
+  },
+  {
+    title: 'Client Finished (First Encrypted Message)',
+    badge: 'client → server', badgeCls: 'badge-c',
+    dir: 'right',
+    pktLabel: '→ 🔒 FINISHED',
+    pktCls: 'pkt-enc',
+    wireEnc: true,
+    wireText: '🔒 AES-256-GCM encrypted from here on',
+    hexTitle: 'What travels on wire — opaque ciphertext',
+    hex: [
+      {cls:'hx-offset',t:'0000  '},{cls:'hx-type',t:'14 '},{cls:'hx-ver',t:'03 03 '},{cls:'hx-len',t:'00 01 '},{cls:'hx-data',t:'← ChangeCipherSpec record'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0005  '},{cls:'hx-data',t:'01          ← "Switch to encryption now"'},
+      {t:'\n\n'},
+      {cls:'hx-offset',t:'0006  '},{cls:'hx-type',t:'17 '},{cls:'hx-ver',t:'03 03 '},{cls:'hx-len',t:'00 28 '},{cls:'hx-data',t:'← Application Data record (encrypted)'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'000b  '},{cls:'hx-enc',t:'6f 3a b2 d1 e8 c4 91 f7'},{cls:'hx-data',t:' ← 🔒 AES-256-GCM ciphertext'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-enc',t:'2a 0e 5b 3d 8c 6f 1a 9e'},{cls:'hx-data',t:' ← (unreadable without session key)'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-enc',t:'3d 7b f2 a1 c8 e5 9b 4d'},{cls:'hx-data',t:' ← decrypts to: verify_data HMAC'},
+      {t:'\n\n'},
+      {cls:'hx-data',t:'Decrypted plaintext (conceptual — invisible to attacker):'},
+      {t:'\n'},
+      {cls:'hx-rnd',t:'  verify_data = HMAC-SHA384( master_secret || "client finished" || SHA384(all_handshake_msgs) )'},
+    ],
+    legend:[
+      {col:'#FACC15',label:'Record type 0x14 = CCS'},
+      {col:'#4ADE80',label:'Encrypted ciphertext'},
+      {col:'#94A3B8',label:'Labels / decrypted concept'},
+    ],
+    why: `<div class="badge badge-c">Client → Server · 🔒 Encrypted</div>
+    <div class="why-title">First encrypted bytes on the wire!</div>
+    <div class="why-body">
+      Two records travel together:<br><br>
+      <strong>ChangeCipherSpec (0x14):</strong> A single byte <code>0x01</code> — "I'm switching to encryption now". Every record after this is encrypted.<br><br>
+      <strong>Finished (encrypted):</strong> The client sends an <strong>HMAC fingerprint of every handshake message so far</strong>, encrypted with the new AES session key.<br><br>
+      This proves: "I computed the same session key as you, and nothing was tampered with." If a man-in-the-middle modified any earlier message, this HMAC would not match.
+    </div>
+    <div class="kv">
+      <div class="kv-row"><span class="kv-k">Record 0x14</span><span class="kv-v">ChangeCipherSpec (1 byte)</span></div>
+      <div class="kv-row"><span class="kv-k">Record 0x17</span><span class="kv-v">Finished (encrypted)</span></div>
+      <div class="kv-row"><span class="kv-k">Encrypted?</span><span class="kv-v" style="color:var(--green)">YES — AES-256-GCM</span></div>
+      <div class="kv-row"><span class="kv-k">HTTP sent?</span><span class="kv-v" style="color:var(--red)">Still no</span></div>
+    </div>`
+  },
+  {
+    title: 'Server Finished → HTTPS Data Flows',
+    badge: 'server → client', badgeCls: 'badge-both',
+    dir: 'left',
+    pktLabel: '← 🔒 FINISHED',
+    pktCls: 'pkt-enc',
+    wireEnc: true,
+    wireText: '🔒 AES-256-GCM encrypted — handshake complete',
+    hexTitle: 'Server Finished + first HTTPS data',
+    hex: [
+      {cls:'hx-offset',t:'0000  '},{cls:'hx-type',t:'14 '},{cls:'hx-ver',t:'03 03 '},{cls:'hx-len',t:'00 01 '},{cls:'hx-data',t:'← ChangeCipherSpec'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'0006  '},{cls:'hx-type',t:'17 '},{cls:'hx-ver',t:'03 03 '},{cls:'hx-len',t:'00 28 '},{cls:'hx-data',t:'← Finished (encrypted)'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'000b  '},{cls:'hx-enc',t:'9c 2f 7a 4e 1b 8d 3f 6c'},{cls:'hx-data',t:' ← 🔒 verify_data HMAC (encrypted)'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-enc',t:'0e 5a 2d 9b 7f 1e 4c 8a'},{cls:'hx-data',t:' ← (server version)'},
+      {t:'\n\n'},
+      {cls:'hx-rnd',t:'══ Tunnel open — NOW client sends first HTTP request ══'},
+      {t:'\n\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-type',t:'17 '},{cls:'hx-ver',t:'03 03 '},{cls:'hx-len',t:'00 7a '},{cls:'hx-data',t:'← App Data (encrypted HTTP)'},
+      {t:'\n'},
+      {cls:'hx-offset',t:'      '},{cls:'hx-enc',t:'4a f1 8c 3b 0e 7d 9f 2a'},{cls:'hx-data',t:' ← 🔒 encrypted HTTP GET request'},
+      {t:'\n'},
+      {cls:'hx-data', t:'\n Decrypted (attacker cannot see this):'},
+      {t:'\n'},
+      {cls:'hx-rnd',  t:' GET / HTTP/1.1'},
+      {t:'\n'},
+      {cls:'hx-rnd',  t:' Host: example.com'},
+      {t:'\n'},
+      {cls:'hx-rnd',  t:' User-Agent: Mozilla/5.0 ...'},
+    ],
+    legend:[
+      {col:'#FACC15',label:'Record type'},
+      {col:'#4ADE80',label:'Encrypted ciphertext'},
+      {col:'#38BDF8',label:'Decrypted HTTP (hidden from wire)'},
+    ],
+    why: `<div class="badge badge-both">Server → Client · 🔒 Encrypted</div>
+    <div class="why-title">Handshake done — your HTTP request finally goes!</div>
+    <div class="why-body">
+      The server mirrors the Finished message. Client accepts it. <strong>Tunnel is open.</strong><br><br>
+      <strong>Only now</strong> does the browser send:<br>
+      <code>GET / HTTP/1.1</code><br>
+      <code>Host: example.com</code><br><br>
+      But on the wire it looks like random garbage — <code>4a f1 8c 3b…</code> — because AES-256-GCM has encrypted it.<br><br>
+      <strong>Every subsequent request and response</strong> — your form data, cookies, passwords — travels as encrypted Application Data records (type <code>0x17</code>). Nobody on the network can read them.
+    </div>
+    <div class="kv">
+      <div class="kv-row"><span class="kv-k">HTTP?</span><span class="kv-v" style="color:var(--green)">YES — finally sent now</span></div>
+      <div class="kv-row"><span class="kv-k">Visible?</span><span class="kv-v" style="color:var(--green)">No — AES encrypted</span></div>
+      <div class="kv-row"><span class="kv-k">Record type</span><span class="kv-v">0x17 = Application Data</span></div>
+      <div class="kv-row"><span class="kv-k">Total RTTs</span><span class="kv-v">2 (TLS 1.2) / 1 (TLS 1.3)</span></div>
+    </div>
+    <div id="httpReveal" class="http-reveal">
+      <span class="hl">→ [ENCRYPTED on wire]</span> decrypted by server:<br>
+      <span class="hl">GET</span> / HTTP/1.1<br>
+      <span class="hl">Host:</span> example.com<br>
+      <span class="hl">Accept:</span> text/html,*/*<br>
+      <span class="hl">Cookie:</span> session=••••••••<br><br>
+      <span class="hr">← [ENCRYPTED on wire]</span> decrypted by browser:<br>
+      HTTP/1.1 <span class="hr">200 OK</span><br>
+      Content-Type: text/html<br>
+      &lt;html&gt;...your page...&lt;/html&gt;
+    </div>`
+  },
+];
+
+/* ─── STATE ──────────────────────────────────── */
+let cur = -1, autoTimer = null, isAuto = false;
+
+/* build progress dots */
+const pr = document.getElementById('progressRow');
+STEPS.forEach((_,i) => {
+  const d = document.createElement('div');
+  d.className = 'pdot'; d.id = 'pd'+i;
+  pr.appendChild(d);
+});
+
+function updateProg() {
+  STEPS.forEach((_,i) => {
+    const d = document.getElementById('pd'+i);
+    d.className = 'pdot' + (i < cur ? ' done' : i === cur ? ' active' : '');
+  });
+}
+
+/* ─── PACKET ANIMATION ── */
+function flyPkt(dir, label, cls, cb) {
+  const p = document.getElementById('pkt');
+  const t = document.getElementById('pktTxt');
+  p.className = 'packet ' + cls;
+  t.textContent = label;
+  p.style.animation = 'none'; p.style.opacity = '0';
+  void p.offsetWidth;
+  p.classList.add(dir === 'right' ? 'go-right' : 'go-left');
+  setTimeout(cb, 1100);
+}
+
+function glow(side) {
+  const id = side === 'c' ? 'iconC' : 'iconS';
+  const cls = side === 'c' ? 'glow-c' : 'glow-s';
+  const el = document.getElementById(id);
+  el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), 850);
+}
+
+/* ─── RENDER HEX PANE ── */
+function renderHex(s) {
+  let html = '';
+  s.hex.forEach(h => {
+    html += `<span class="${h.cls||''}">${h.t}</span>`;
+  });
+  let legendHtml = s.legend.map(l =>
+    `<span class="leg-item"><span class="leg-dot" style="background:${l.col}"></span>${l.label}</span>`
+  ).join('');
+  return `
+    <div class="pane">
+      <div class="pane-label lbl-wire">⬡ ${s.hexTitle}</div>
+      <div class="hex-dump">${html}</div>
+      <div class="hex-legend">${legendHtml}</div>
+    </div>`;
+}
+
+/* ─── RENDER STEP ── */
+function renderStep(s) {
+  const sc = document.getElementById('stepContent');
+  sc.innerHTML = `
+    <div class="step-head">
+      <span class="step-num-tag">STEP ${cur+1} / ${STEPS.length}</span>
+      <span class="step-title">${s.title}</span>
+    </div>
+    <div class="dual-pane">
+      ${renderHex(s)}
+      <div class="pane">
+        <div class="pane-label lbl-why">✦ Why &amp; What it means</div>
+        ${s.why}
+      </div>
+    </div>
+    ${cur === STEPS.length - 1 ? '' : `
+    <div class="http-note">
+      <span>💡</span>
+      <span><strong>Still no HTTP request sent.</strong> The browser has not sent GET, POST, or any user data. The TLS handshake must fully complete first — then encrypted HTTP traffic begins.</span>
+    </div>`}
+  `;
+  if (cur === STEPS.length - 1) {
+    setTimeout(() => {
+      const r = document.getElementById('httpReveal');
+      if (r) r.classList.add('show');
+    }, 1400);
+  }
+}
+
+/* ─── WIRE UPDATE ── */
+function setWire(enc, text) {
+  const w = document.getElementById('wire');
+  const ws = document.getElementById('wireStatus');
+  w.className = 'wire-line' + (enc ? ' enc' : '');
+  ws.className = 'wire-status' + (enc ? ' enc' : '');
+  ws.textContent = text;
+}
+
+/* ─── NEXT ── */
+function doNext() {
+  if (cur >= STEPS.length - 1) return;
+  cur++;
+  const s = STEPS[cur];
+  document.getElementById('btnNext').disabled = true;
+  updateProg();
+  setWire(s.wireEnc, s.wireText);
+  document.getElementById('ctrLabel').textContent = `${cur+1} / ${STEPS.length}`;
+
+  const proceed = () => {
+    renderStep(s);
+    document.getElementById('btnNext').disabled = cur >= STEPS.length - 1;
+  };
+
+  if (s.dir === 'right') {
+    glow('c');
+    flyPkt('right', s.pktLabel, s.pktCls, () => { glow('s'); proceed(); });
+  } else if (s.dir === 'left') {
+    glow('s');
+    flyPkt('left', s.pktLabel, s.pktCls, () => { glow('c'); proceed(); });
+  } else if (s.dir === 'both') {
+    // TCP — flash both
+    glow('c');
+    setTimeout(() => glow('s'), 300);
+    setTimeout(() => { glow('c'); glow('s'); proceed(); }, 700);
+  } else {
+    proceed();
+  }
+}
+
+/* ─── RESET ── */
+function doReset() {
+  stopAuto();
+  cur = -1;
+  updateProg();
+  setWire(false, 'TCP connection only — no encryption yet');
+  document.getElementById('pkt').style.cssText = 'opacity:0;animation:none';
+  document.getElementById('iconC').className = 'node-icon';
+  document.getElementById('iconS').className = 'node-icon';
+  document.getElementById('btnNext').disabled = false;
+  document.getElementById('ctrLabel').textContent = '0 / 7';
+  document.getElementById('stepContent').innerHTML = `
+    <div style="text-align:center;padding:1.5rem .5rem;color:var(--dim);font-family:'JetBrains Mono',monospace;font-size:.78rem">
+      ← Press <span style="color:var(--client)">Next Step</span> to begin the handshake
+    </div>`;
+}
+
+/* ─── AUTO ── */
+function stopAuto() {
+  isAuto = false;
+  clearTimeout(autoTimer); autoTimer = null;
+  const b = document.getElementById('btnAuto');
+  b.textContent = '▶ Auto'; b.classList.remove('on');
+}
+function schedNext() {
+  if (!isAuto) return;
+  if (cur >= STEPS.length - 1) { stopAuto(); return; }
+  autoTimer = setTimeout(() => { doNext(); autoTimer = setTimeout(schedNext, 2600); }, 400);
+}
+function doAuto() {
+  if (isAuto) { stopAuto(); return; }
+  if (cur >= STEPS.length - 1) doReset();
+  isAuto = true;
+  const b = document.getElementById('btnAuto');
+  b.textContent = '⏸ Pause'; b.classList.add('on');
+  schedNext();
+}
+</script>
+</body>
+</html>
